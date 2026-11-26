@@ -1,0 +1,8 @@
+{
+  "hp_potion":     {"name": "红药水",   "type": "consumable", "desc": "恢复50点生命值", "heal": 50},
+  "wood_sword":    {"name": "木剑",     "type": "equip", "slot": "weapon", "desc": "攻击+3",  "bonus": {"atk": 3}},
+  "iron_sword":    {"name": "铁剑",     "type": "equip", "slot": "weapon", "desc": "攻击+6",  "bonus": {"atk": 6}},
+  "leather_armor": {"name": "皮甲",     "type": "equip", "slot": "armor",  "desc": "防御+3",  "bonus": {"df": 3}},
+  "iron_armor":    {"name": "铁甲",     "type": "equip", "slot": "armor",  "desc": "防御+6 生命+20", "bonus": {"df": 6, "max_hp": 20}},
+  "wind_boots":    {"name": "疾风靴",   "type": "equip", "slot": "boots",  "desc": "移速+30", "bonus": {"speed": 30}}
+}

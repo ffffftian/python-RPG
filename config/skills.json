@@ -1,0 +1,6 @@
+{
+  "slash":    {"name": "强力斩", "key": 1, "type": "melee", "mult": 1.8, "range": 56, "box": 72, "cd": 3.0,  "desc": "对面前的敌人造成高额伤害"},
+  "whirl":    {"name": "旋风斩", "key": 2, "type": "aoe",   "mult": 1.2, "radius": 95,        "cd": 6.0,  "desc": "对周围所有敌人造成伤害"},
+  "fireball": {"name": "火球术", "key": 3, "type": "line",  "mult": 2.2, "range": 140, "box": 80, "cd": 8.0, "desc": "向前方喷出火焰，造成大量伤害"},
+  "heal":     {"name": "治疗术", "key": 4, "type": "heal",  "ratio": 0.35,                    "cd": 15.0, "desc": "恢复自身生命值"}
+}
