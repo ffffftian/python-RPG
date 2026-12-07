@@ -1,6 +1,59 @@
 {
-  "slash":    {"name": "强力斩", "key": 1, "type": "melee", "mult": 1.8, "range": 56, "box": 72, "cd": 3.0,  "desc": "对面前的敌人造成高额伤害"},
-  "whirl":    {"name": "旋风斩", "key": 2, "type": "aoe",   "mult": 1.2, "radius": 95,        "cd": 6.0,  "desc": "对周围所有敌人造成伤害"},
-  "fireball": {"name": "火球术", "key": 3, "type": "line",  "mult": 2.2, "range": 140, "box": 80, "cd": 8.0, "desc": "向前方喷出火焰，造成大量伤害"},
-  "heal":     {"name": "治疗术", "key": 4, "type": "heal",  "ratio": 0.35,                    "cd": 15.0, "desc": "恢复自身生命值"}
+  "slash": {
+    "name": "强力斩",
+    "key": 1,
+    "type": "melee",
+    "mult": 1.8,
+    "range": 78,
+    "box": 72,
+    "cd": 3.0,
+    "desc": "对面前的敌人造成高额伤害",
+    "windup": 0.18,
+    "recovery": 0.22
+  },
+  "whirl": {
+    "name": "旋风斩",
+    "key": 2,
+    "type": "aoe",
+    "mult": 1.2,
+    "radius": 95,
+    "cd": 6.0,
+    "desc": "对周围所有敌人造成伤害",
+    "windup": 0.24,
+    "recovery": 0.24
+  },
+  "fireball": {
+    "name": "火焰冲击",
+    "key": 3,
+    "type": "line",
+    "mult": 2.2,
+    "range": 140,
+    "box": 80,
+    "cd": 8.0,
+    "desc": "对前方一条路径上的敌人造成伤害",
+    "windup": 0.3,
+    "recovery": 0.24
+  },
+  "heal": {
+    "name": "治疗术",
+    "key": 4,
+    "type": "heal",
+    "ratio": 0.35,
+    "cd": 15.0,
+    "desc": "恢复自身生命值",
+    "windup": 0.24,
+    "recovery": 0.2
+  },
+  "power_shot": {
+    "name": "强弓射击",
+    "key": 3,
+    "type": "projectile",
+    "mult": 1.7,
+    "range": 330,
+    "speed": 550,
+    "cd": 5.0,
+    "desc": "蓄力发射一支高速箭矢",
+    "windup": 0.25,
+    "recovery": 0.2
+  }
 }

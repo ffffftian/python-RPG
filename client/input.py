@@ -35,6 +35,10 @@ class DirectionInput:
         if key in self.v_stack:
             self.v_stack.remove(key)
 
+    def clear(self):
+        self.h_stack.clear()
+        self.v_stack.clear()
+
     def direction(self):
         """当前方向 (dx, dy)：各取栈顶（最后按下的），栈空为0"""
         dx = self.h_map[self.h_stack[-1]] if self.h_stack else 0

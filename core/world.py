@@ -3,17 +3,19 @@
 纯逻辑，不依赖 pygame。单人模式本地调用；多人模式由服务器每 tick 调用 update。
 events 列表：战斗结算产生的可视化事件（飘字等），渲染层每帧取走 —— 以后多人模式直接把它广播即可。
 """
-import time
 import random
+from math import hypot
 
 from core.mapdata import GameMap, default_map
-from core.entities import Player, Monster, Projectile
+from core.entities import Player, PlayerAction, Monster, Projectile
+from core.geometry import box_hits, circle_hits, segment_box, unit
 from core import combat
 from core import growth
 from core import db
 from core.growth import SKILLS, ITEMS
 
 SPAWN_X, SPAWN_Y = 200, 200      # 玩家出生点（像素，中心）
+STARTER_SKILLS = {'knight': 'slash', 'mage': 'fireball', 'archer': 'power_shot', 'priest': 'heal'}
 RESPAWN_DELAY = 8.0              # 怪物死后重生间隔（秒）
 
 
@@ -25,7 +27,8 @@ class World:
         self.projectiles = [] # [Projectile] 飞行中的魔法弹
         self.next_id = 1
         self.events = []              # 本帧产生的事件，渲染层取走
-        self.respawn_queue = []       # [(重生时间戳, type, x, y)]
+        self.elapsed = 0.0
+        self.respawn_queue = []       # [(重生的游戏时刻, type, x, y)]
         # 怪物属性配置（数据库 monsters 表）
         if monsters_cfg is None:
             monsters_cfg = db.load_monsters()
@@ -51,6 +54,9 @@ class World:
         self.next_id += 1
         p = Player(pid, name, SPAWN_X, SPAWN_Y, cls)
         growth.recalc_stats(p)          # 初始化属性（等级基础值，满血）
+        starter = STARTER_SKILLS.get(cls)
+        if starter:
+            p.skills[starter] = 1
         self.players[pid] = p
         return pid
 
@@ -60,14 +66,10 @@ class World:
     # ---------- 通用移动（玩家怪物共用，分轴 + 二分贴墙） ----------
 
     def move_entity(self, e, dx, dy, dt):
-        """按单位方向移动实体 e（需有 x,y,size,speed 属性）。
-        斜向时归一化：除以√2，保证斜走和直走一样快。
-        """
-        if dx == 0 and dy == 0:
+        """Normalize once here for both raw input and AI direction vectors."""
+        if not (dx or dy):
             return
-        if dx != 0 and dy != 0:
-            inv = 0.7071067811865476      # 1/√2
-            dx, dy = dx * inv, dy * inv
+        dx, dy = unit(dx, dy)
         step = e.speed * dt
         # x 轴
         nx = e.x + dx * step
@@ -108,40 +110,53 @@ class World:
             return
         self.move_entity(p, dx, dy, dt)
         if dx or dy:
-            p.facing = (dx, dy)
+            p.facing = unit(dx, dy)
 
     # ---------- 战斗 ----------
 
+    def attack_area(self, x, y, fx, fy, length, width):
+        """Clip attacks at the first wall along the attack axis."""
+        wall = self.gmap.wall_fraction(x, y, fx * length, fy * length)
+        return x, y, fx, fy, length if wall is None else length * wall, width
+
     def player_attack(self, pid):
-        """玩家普攻：剑士=近战判定盒；弓手/法师/牧师=发射飞行弹道（有射程）"""
         p = self.players.get(pid)
-        if not p or p.attack_cd > 0:
-            return
-        p.attack_cd = p.attack_cd_time   # 冷却=本职业攻击间隔
-        p.act_t = p.ACT_T       # 触发攻击动作动画（渲染层读）
-        fx, fy = p.facing
-        if p.cls == 'knight':   # 近战：判定盒中心 = 玩家中心 + 朝向 * 射程
-            bx = p.x + fx * p.attack_range
-            by = p.y + fy * p.attack_range
-            half = p.ATTACK_BOX / 2
-            # 挥击特效：盒左上角/边长/朝向（渲染层按朝向画半月弧）
-            self.events.append(('slash', bx - half, by - half, p.ATTACK_BOX, fx, fy))
-            for m in self.monsters[:]:          # [:] 拷贝一份再遍历，删除安全
-                mhalf = m.size / 2
-                # AABB 重叠判断：两矩形在 x、y 上投影都有交集
-                if abs(m.x - bx) < half + mhalf and abs(m.y - by) < half + mhalf:
-                    dmg = combat.damage(p.atk, m.df)
-                    m.hp -= dmg
-                    self.events.append(('hit', m.x, m.y, f'-{dmg}'))
-                    if m.hp <= 0:
-                        self._kill_monster(p, m)
-        else:                   # 远程：沿朝向发射职业弹道
+        if not p or p.action or p.attack_cd > 0:
+            return False
+        windup, recovery = (0.12, 0.18) if p.cls == 'knight' else (0.14, 0.14)
+        p.action = PlayerAction(None, p.facing, windup, recovery, windup)
+        p.attack_cd = p.attack_cd_time
+        return True
+
+    def _release_attack(self, p, action):
+        fx, fy = action.facing
+        if p.cls == 'knight':
+            length = p.attack_range + p.ATTACK_BOX / 2
+            area = self.attack_area(p.x, p.y, fx, fy, length, p.ATTACK_BOX)
+            self.events.append(('swing', *area))
+            self._damage_targets(p, p.atk, lambda target: box_hits(*area, target))
+        else:
             cfg = growth.CLASS_CFG[p.cls]
-            self.projectiles.append(Projectile(
-                p.x + fx * 14, p.y + fy * 14,             # 从身前出手
-                p.x + fx * 100, p.y + fy * 100,           # 瞄准点只定方向
-                cfg['pspeed'], int(p.atk * cfg['mult']),
-                p.cls, 'player', p.attack_range, owner=p))
+            self._launch_player_proj(p, fx, fy, cfg['pspeed'], int(p.atk * cfg['mult']), p.attack_range)
+
+    def _launch_player_proj(self, p, fx, fy, speed, damage, reach, charged=False):
+        x, y = p.x + fx * 14, p.y + fy * 14
+        self.events.append(('launch', x, y, 'power_shot' if charged else p.cls))
+        self.projectiles.append(Projectile(x, y, x + fx, y + fy, speed, damage, p.cls,
+                                           'player', reach, owner=p))
+
+    def _damage_targets(self, p, atk, contains):
+        for m in self.monsters[:]:
+            if contains(m) and self.gmap.has_sight(p.x, p.y, m.x, m.y):
+                self._hit_monster(p, m, atk)
+
+    def _hit_monster(self, owner, target, atk):
+        dmg = combat.damage(atk, target.df)
+        target.hp -= dmg
+        target.hurt_t = 0.12
+        self.events.append(('hit', target.x, target.y, f'-{dmg}'))
+        if target.hp <= 0:
+            self._kill_monster(owner, target)
 
     def _kill_monster(self, killer, m):
         self.monsters.remove(m)
@@ -153,7 +168,7 @@ class World:
             self.events.append(('levelup', killer.x, killer.y,
                                 f'升级! Lv{killer.level} 技能点+{ups}'))
         # 排队重生
-        self.respawn_queue.append((time.time() + RESPAWN_DELAY, m.type, m.home[0], m.home[1]))
+        self.respawn_queue.append((self.elapsed + RESPAWN_DELAY, m.type, m.home[0], m.home[1]))
 
     def _roll_drop(self, killer, m):
         """按掉落表逐项掷骰子，掉的东西直接进击杀者背包"""
@@ -166,62 +181,67 @@ class World:
     # ---------- 技能 ----------
 
     def cast_skill(self, pid, sid):
-        """释放技能：检查已学+冷却，按技能形态结算伤害或治疗"""
         p = self.players.get(pid)
-        if not p or sid not in p.skills or p.skill_cd.get(sid, 0) > 0:
+        if not p or sid not in SKILLS:
             return False
+        cooldown = p.skill_cd.get(sid, 0)
         cfg = SKILLS[sid]
-        lv = p.skills[sid]
-        p.skill_cd[sid] = cfg['cd']
-        t = cfg['type']
-        if t == 'heal':
-            healed = int(p.max_hp * growth.skill_heal_ratio(sid, lv))
-            p.hp = min(p.max_hp, p.hp + healed)
-            self.events.append(('heal', p.x, p.y, f'+{healed}'))
+        if sid not in p.skills:
+            reason = '尚未学习'
+        elif cooldown > 0:
+            reason = f'冷却 {cooldown:.1f}s'
+        elif p.action:
+            reason = '动作尚未结束'
+        elif cfg['type'] == 'heal' and p.hp >= p.max_hp:
+            reason = '生命已满'
+        else:
+            windup, recovery = cfg['windup'], cfg['recovery']
+            p.action = PlayerAction(sid, p.facing, windup, recovery, windup)
+            p.skill_cd[sid] = cfg['cd']
             return True
-        mult = growth.skill_mult(sid, lv)
-        hits = self._skill_targets(p, cfg, t)
-        atk = int(p.atk * mult)
-        for m in hits:
-            dmg = combat.damage(atk, m.df)
-            m.hp -= dmg
-            self.events.append(('hit', m.x, m.y, f'-{dmg}'))
-            if m.hp <= 0:
-                self._kill_monster(p, m)
-        if hits:
-            self.events.append(('cast', sid, p.x, p.y))
-        return True
+        self.events.append(('notice', p.x, p.y, reason))
+        return False
 
-    def _skill_targets(self, p, cfg, t):
-        """按技能形态挑选命中的怪物（不结算，只挑选）"""
-        out = []
-        if t == 'melee':          # 面前矩形（同普攻但更大）
-            fx, fy = p.facing
-            bx, by = p.x + fx * cfg['range'], p.y + fy * cfg['range']
-            half = cfg['box'] / 2
-            for m in self.monsters[:]:
-                if abs(m.x - bx) < half + m.size / 2 and abs(m.y - by) < half + m.size / 2:
-                    out.append(m)
-        elif t == 'aoe':          # 以自己为圆心
-            r2 = cfg['radius'] ** 2
-            for m in self.monsters[:]:
-                dx, dy = m.x - p.x, m.y - p.y
-                if dx * dx + dy * dy <= r2:
-                    out.append(m)
-        elif t == 'line':         # 长条：沿朝向的更远更大的矩形
-            fx, fy = p.facing
-            bx, by = p.x + fx * cfg['range'] / 2, p.y + fy * cfg['range'] / 2
-            half_w = cfg['box'] / 2
-            half_l = cfg['range'] / 2
-            # 朝向水平时盒子横长，竖直时盒子竖长
-            for m in self.monsters[:]:
-                if abs(fx) >= abs(fy):
-                    if abs(m.x - bx) < half_l + m.size / 2 and abs(m.y - by) < half_w + m.size / 2:
-                        out.append(m)
-                else:
-                    if abs(m.x - bx) < half_w + m.size / 2 and abs(m.y - by) < half_l + m.size / 2:
-                        out.append(m)
-        return out
+    def _release_skill(self, p, action):
+        sid = action.skill
+        cfg = SKILLS[sid]
+        level = p.skills[sid]
+        kind = cfg['type']
+        if kind == 'heal':
+            requested = int(p.max_hp * growth.skill_heal_ratio(sid, level))
+            healed = min(p.max_hp - p.hp, requested)
+            p.hp += healed
+            self.events.append(('cast', sid, p.x, p.y, *action.facing, 0, 0))
+            self.events.append(('heal', p.x, p.y, f'+{healed:g}'))
+            return
+        atk = int(p.atk * growth.skill_mult(sid, level))
+        if kind == 'projectile':
+            self._launch_player_proj(p, *action.facing, cfg['speed'], atk, cfg['range'], charged=True)
+        elif kind == 'aoe':
+            radius = cfg['radius']
+            self.events.append(('cast', sid, p.x, p.y, *action.facing, radius, 0))
+            self._damage_targets(p, atk, lambda target: circle_hits(p.x, p.y, radius, target))
+        else:
+            area = self.attack_area(p.x, p.y, *action.facing, cfg['range'], cfg['box'])
+            self.events.append(('cast', sid, *area))
+            self._damage_targets(p, atk, lambda target: box_hits(*area, target))
+
+    def _update_action(self, p, dt):
+        action = p.action
+        if not action:
+            return
+        action.remaining -= dt
+        if action.remaining > 1e-9:
+            return
+        if action.released:
+            p.action = None
+            return
+        action.released = True
+        action.remaining += action.recovery
+        if action.skill is None:
+            self._release_attack(p, action)
+        else:
+            self._release_skill(p, action)
 
     # ---------- 物品/技能入口（薄封装：阶段5服务器直接转发到这里） ----------
 
@@ -252,76 +272,80 @@ class World:
         """怪物攻击玩家"""
         dmg = combat.damage(m.atk, p.df)
         p.hp -= dmg
+        p.hurt_t = 0.12
         self.events.append(('hit', p.x, p.y, f'-{dmg}', True))   # True=打在自己身上（红色）
         if p.hp <= 0:
             self._kill_player(p)
 
     # ---------- 魔法弹 ----------
 
-    def spawn_monster_proj(self, m, tx, ty):
-        """怪物 m 朝 (tx,ty) 发射一发魔法弹"""
-        self.projectiles.append(Projectile(
-            m.x, m.y, tx, ty, m.proj_speed, m.atk, 'monster', 'monster',
-            m.sight + 150, owner=m))
+    def spawn_monster_proj(self, m, fx, fy):
+        pr = Projectile(m.x, m.y, m.x + fx, m.y + fy, m.proj_speed,
+                        m.atk, 'monster', 'monster', m.attack_range, owner=m)
+        pr.target_lives = {pid: p.life_id for pid, p in self.players.items()}
+        self.projectiles.append(pr)
 
     def _update_projectiles(self, dt):
-        """弹道推进：直线飞、撞墙/射程尽头消失、按阵营命中结算、超时自毁"""
         alive = []
         for pr in self.projectiles:
-            pr.life -= dt
-            pr.range_left -= (pr.vx * pr.vx + pr.vy * pr.vy) ** 0.5 * dt   # 扣剩余射程
-            nx, ny = pr.x + pr.vx * dt, pr.y + pr.vy * dt    # 匀速直线运动
+            speed = hypot(pr.vx, pr.vy)
+            travel_time = min(dt, pr.life, pr.range_left / speed) if speed else 0
+            dx, dy = pr.vx * travel_time, pr.vy * travel_time
             half = pr.SIZE / 2
-            if pr.life <= 0 or pr.range_left <= 0 or \
-                    self.gmap.rect_hits_wall(nx - half, ny - half, pr.SIZE, pr.SIZE):
-                continue                                     # 超时 / 射程尽 / 撞墙：消失
-            pr.x, pr.y = nx, ny
-            if pr.faction == 'player':                       # 玩家弹：打怪物
-                hit = None
-                for m in self.monsters:
-                    if (abs(m.x - pr.x) < (m.size + pr.SIZE) / 2 and
-                            abs(m.y - pr.y) < (m.size + pr.SIZE) / 2):
-                        hit = m
-                        break
+            wall = self.gmap.wall_fraction(pr.x, pr.y, dx, dy, half)
+            earliest, hit = wall, None
+            targets = self.monsters if pr.faction == 'player' else self.players.values()
+            for target in targets:
+                if pr.faction == 'monster' and pr.target_lives.get(target.pid, target.life_id) != target.life_id:
+                    continue
+                extent = half + target.size / 2
+                fraction = segment_box(pr.x, pr.y, dx, dy, target.x - extent,
+                                       target.y - extent, target.x + extent, target.y + extent)
+                if fraction is not None and (earliest is None or fraction < earliest):
+                    earliest, hit = fraction, target
+            if earliest is not None:
+                x, y = pr.x + dx * earliest, pr.y + dy * earliest
+                self.events.append(('impact', x, y, pr.kind, hit is not None))
                 if hit is not None:
-                    dmg = combat.damage(pr.dmg, hit.df)
-                    hit.hp -= dmg
-                    self.events.append(('hit', hit.x, hit.y, f'-{dmg}'))
-                    if hit.hp <= 0:
-                        self._kill_monster(pr.owner, hit)    # 主人领经验/掉落
-                else:
-                    alive.append(pr)
-            else:                                            # 怪物弹：打玩家
-                hit = None
-                for p in self.players.values():
-                    if (abs(p.x - pr.x) < (p.size + pr.SIZE) / 2 and
-                            abs(p.y - pr.y) < (p.size + pr.SIZE) / 2):
-                        hit = p
-                        break
-                if hit is not None:
-                    self.monster_hit_player(pr.owner, hit)   # 复用结算：扣血+飘字+死亡
-                else:
-                    alive.append(pr)
+                    if pr.faction == 'player':
+                        self._hit_monster(pr.owner, hit, pr.dmg)
+                    else:
+                        self.monster_hit_player(pr.owner, hit)
+                continue
+            pr.x += dx
+            pr.y += dy
+            pr.life -= travel_time
+            pr.range_left -= speed * travel_time
+            if speed and pr.life > 1e-9 and pr.range_left > 1e-9:
+                alive.append(pr)
+            else:
+                self.events.append(('fade', pr.x, pr.y, pr.kind))
         self.projectiles = alive
 
     def _kill_player(self, p):
         p.hp = p.max_hp
+        p.action = None
+        p.hurt_t = 0
+        p.life_id += 1
         p.x, p.y = SPAWN_X, SPAWN_Y
         self.events.append(('respawn', p.x, p.y, f'{p.name} 阵亡，已复活'))
 
     # ---------- 主更新（每帧调用） ----------
 
     def update(self, dt):
+        self.elapsed += dt
         for p in self.players.values():
             p.attack_cd = max(0, p.attack_cd - dt)
-            p.act_t = max(0, p.act_t - dt)             # 攻击动作动画倒计时
+            p.hurt_t = max(0, p.hurt_t - dt)
             for sid in p.skill_cd:                     # 技能冷却递减
                 p.skill_cd[sid] = max(0, p.skill_cd[sid] - dt)
+            self._update_action(p, dt)
         for m in self.monsters:
+            m.hurt_t = max(0, m.hurt_t - dt)
             m.update(dt, self)
         self._update_projectiles(dt)
         # 到点的怪物重生
-        now = time.time()
+        now = self.elapsed
         due = [q for q in self.respawn_queue if q[0] <= now]
         if due:
             for (_, t, x, y) in due:

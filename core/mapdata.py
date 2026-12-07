@@ -4,6 +4,9 @@
 """
 import json
 import os
+from math import floor
+
+from core.geometry import segment_box
 
 TILE = 32   # 每格边长（像素），加载 json 时会用里面的值覆盖
 
@@ -45,6 +48,27 @@ class GameMap:
                 if self.solid_cell(r, c):
                     return True
         return False
+
+
+    def wall_fraction(self, x, y, dx, dy, padding=0):
+        """Return the earliest wall hit on a segment, including a swept half-size."""
+        t = self.tile
+        best = None
+        c0 = floor((min(x, x + dx) - padding) / t)
+        c1 = floor((max(x, x + dx) + padding) / t)
+        r0 = floor((min(y, y + dy) - padding) / t)
+        r1 = floor((max(y, y + dy) + padding) / t)
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                if self.solid_cell(r, c):
+                    hit = segment_box(x, y, dx, dy, c*t - padding, r*t - padding,
+                                      (c+1)*t + padding, (r+1)*t + padding)
+                    if hit is not None and (best is None or hit < best):
+                        best = hit
+        return best
+
+    def has_sight(self, x, y, tx, ty):
+        return self.wall_fraction(x, y, tx - x, ty - y) is None
 
 
 def default_map():

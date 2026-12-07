@@ -127,9 +127,14 @@ def unequip(p, slot):
 
 # ---------- 技能 ----------
 
+
+def skills_for_class(cls):
+    ranged_slot = 'power_shot' if cls == 'archer' else 'fireball'
+    return 'slash', 'whirl', ranged_slot, 'heal'
+
 def learn_skill(p, sid):
     """学习或升级技能（花技能点），返回是否成功"""
-    if sid not in SKILLS:
+    if sid not in skills_for_class(p.cls):
         return False
     lv = p.skills.get(sid, 0)
     if lv >= MAX_SKILL_LEVEL or p.skill_points < LEARN_COST:

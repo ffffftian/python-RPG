@@ -2,9 +2,10 @@
 """游戏内面板：背包面板（B）和技能面板（K），键盘操作
 面板类只管"显示+把按键翻译成对 world 的调用"，不含游戏规则。
 """
+from functools import lru_cache
+
 import pygame
-from core.growth import SKILLS, ITEMS, MAX_SKILL_LEVEL, LEARN_COST
-from core.combat import next_exp
+from core.growth import SKILLS, ITEMS, MAX_SKILL_LEVEL, LEARN_COST, skills_for_class
 
 PANEL_BG = (20, 22, 30, 225)      # 半透明面板底色（RGBA）
 SEL = (110, 160, 255)
@@ -96,8 +97,6 @@ class BagPanel:
 class SkillPanel:
     """技能面板：↑↓选择 L学习/升级（花技能点）"""
 
-    ORDER = ['slash', 'whirl', 'fireball', 'heal']     # 展示顺序
-
     def __init__(self):
         self.open = False
         self.sel = 0
@@ -107,12 +106,13 @@ class SkillPanel:
         self.sel = 0
 
     def handle_key(self, e, world, pid):
+        order = skills_for_class(world.players[pid].cls)
         if e.key == pygame.K_UP:
-            self.sel = (self.sel - 1) % len(self.ORDER)
+            self.sel = (self.sel - 1) % len(order)
         elif e.key == pygame.K_DOWN:
-            self.sel = (self.sel + 1) % len(self.ORDER)
+            self.sel = (self.sel + 1) % len(order)
         elif e.key == pygame.K_l:
-            world.learn_skill(pid, self.ORDER[self.sel])
+            world.learn_skill(pid, order[self.sel])
 
     def draw(self, screen, world, pid, font):
         p = world.players.get(pid)
@@ -125,10 +125,11 @@ class SkillPanel:
         y += 34
         screen.blit(font.render('↑↓选择 L学习/升级  Esc关闭', True, (160, 160, 170)), (x, y))
         y += 32
-        for sid in self.ORDER:
+        order = skills_for_class(p.cls)
+        for sid in order:
             cfg = SKILLS[sid]
             lv = p.skills.get(sid, 0)
-            sel = (sid == self.ORDER[self.sel])
+            sel = (sid == order[self.sel])
             color = SEL if sel else (220, 220, 220)
             state = f'Lv{lv}/{MAX_SKILL_LEVEL}' if lv else '未学习'
             extra = ''
@@ -143,31 +144,32 @@ class SkillPanel:
             y += 26
 
 
+@lru_cache(maxsize=160)
+def _skill_text(font, text, color):
+    return font.render(text, True, color)
+
+
 def draw_skill_bar(screen, p, font):
-    """底部技能栏：4格，显示按键/名称/等级/冷却进度条"""
-    n = 4
-    size = 58
-    gap = 8
-    total = n * size + (n - 1) * gap
-    x0 = (800 - total) // 2
-    y = 600 - size - 10
-    for i, sid in enumerate(SkillPanel.ORDER):
+    """Show the assigned key, skill availability, and remaining cooldown."""
+    order = skills_for_class(p.cls)
+    w, h, gap = 104, 55, 7
+    x0 = (screen.get_width() - len(order) * w - (len(order) - 1) * gap) // 2
+    y = screen.get_height() - h - 10
+    colors = {'melee': (143, 210, 255), 'aoe': (105, 223, 231), 'line': (255, 162, 89),
+              'heal': (255, 213, 124), 'projectile': (165, 224, 139)}
+    for i, sid in enumerate(order):
         cfg = SKILLS[sid]
         lv = p.skills.get(sid, 0)
         cd = p.skill_cd.get(sid, 0)
-        rect = pygame.Rect(x0 + i * (size + gap), y, size, size)
-        bg = (45, 50, 65) if lv else (35, 35, 42)
-        pygame.draw.rect(screen, bg, rect, border_radius=8)
-        pygame.draw.rect(screen, (100, 110, 140), rect, 1, border_radius=8)
+        rect = pygame.Rect(x0 + i * (w + gap), y, w, h)
+        color = colors[cfg['type']] if lv else (110, 121, 142)
+        pygame.draw.rect(screen, (23, 31, 48) if lv else (23, 26, 34), rect, border_radius=6)
+        pygame.draw.rect(screen, (70, 87, 118) if lv else (49, 57, 72), rect, 1, border_radius=6)
+        screen.blit(_skill_text(font, str(i + 1), color), (rect.x + 7, rect.y + 6))
+        screen.blit(_skill_text(font, cfg['name'], color), (rect.x + 24, rect.y + 6))
+        state = f'{cd:.1f}s' if cd else (f'Lv{lv}  就绪' if lv else '未学')
+        screen.blit(_skill_text(font, state, color), (rect.x + 24, rect.y + 27))
+        pygame.draw.rect(screen, (43, 51, 68), (rect.x + 7, rect.bottom - 7, w - 14, 3), border_radius=2)
         if lv:
-            color = (235, 235, 235)
-            screen.blit(font.render(f'{cfg["key"]}', True, GOLD), (rect.x + 4, rect.y + 2))
-            screen.blit(font.render(cfg["name"][:2], True, color), (rect.x + 18, rect.y + 8))
-            screen.blit(font.render(f'L{lv}', True, color), (rect.x + 18, rect.y + 30))
-            # 冷却进度条
-            if cd > 0:
-                w = int((size - 8) * cd / cfg['cd'])
-                pygame.draw.rect(screen, (200, 80, 80),
-                                 pygame.Rect(rect.x + 4, rect.y + size - 8, w, 4))
-        else:
-            screen.blit(font.render('未学', True, (90, 90, 100)), (rect.x + 12, rect.y + 20))
+            fill = 1 - cd / cfg['cd']
+            pygame.draw.rect(screen, color, (rect.x + 7, rect.bottom - 7, int((w - 14) * fill), 3), border_radius=2)

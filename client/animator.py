@@ -3,6 +3,7 @@
 不依赖 world/core，纯显示层工具。
 """
 import os
+from math import hypot
 import pygame
 
 ASSETS = os.path.join(os.path.dirname(__file__), '..', 'assets')
@@ -32,33 +33,39 @@ class SpriteSheet:
         return self.frames[row][col % self.cols]
 
 
-def move_state(e):
-    """记录实体上一帧位置，返回 (本帧是否移动, 水平位移, 垂直位移)。
-    状态直接挂在实体属性 _lx/_ly 上：怪物死亡重生是新对象，会自动回到默认值。"""
-    lx = getattr(e, '_lx', e.x)
-    ly = getattr(e, '_ly', e.y)
-    moved = (lx != e.x) or (ly != e.y)
-    dx, dy = e.x - lx, e.y - ly
-    e._lx, e._ly = e.x, e.y
-    return moved, dx, dy
+def motion_distance(entity, max_distance):
+    """Track displacement for walk cycles and discard teleports."""
+    x, y = entity.x, entity.y
+    last_x, last_y = getattr(entity, '_draw_pos', (x, y))
+    entity._draw_pos = (x, y)
+    distance = hypot(x - last_x, y - last_y)
+    return distance if 0.08 < distance <= max_distance else 0.0
 
 
-def step_anim(e, dt, fps, moved, nframes):
-    """推进实体动画时钟，返回当前帧序号；静止时归零（第0帧=站立姿态）"""
-    if not moved:
-        e._anim_t = 0.0
-        return 0
-    e._anim_t = getattr(e, '_anim_t', 0.0) + dt
-    return int(e._anim_t * fps) % nframes
+def walk_frame(entity, dt, stride, frames):
+    if dt <= 0:
+        return int(getattr(entity, '_walk_phase', 0)), getattr(entity, '_walk_moved', False)
+    distance = motion_distance(entity, entity.speed * dt + 1)
+    if distance:
+        entity._walk_phase = (getattr(entity, '_walk_phase', 0) + distance / stride) % frames
+    else:
+        entity._walk_phase = 0.0
+    entity._walk_moved = bool(distance)
+    return int(entity._walk_phase), entity._walk_moved
 
 
-ACT_HALF = 0.125   # 攻击动作半程时刻（总时长0.25秒，逻辑层 act_t 倒计时）
+# Motion sheets: idle, six movement frames, then six frames per action.
+WALK_FRAMES = 6
+ATTACK_START = 1 + WALK_FRAMES
+ACTION_FRAMES = 6
 
 
-def attack_frame(e, cols=6):
-    """实体正在攻击时返回攻击帧列号：前半程=倒数第2列(起手)，后半程=末列(挥出)；
-    否则 None。攻击帧固定在精灵表最后两列，走路帧数可变"""
-    t = getattr(e, 'act_t', 0)
-    if t <= 0:
-        return None
-    return cols - 2 if t > ACT_HALF else cols - 1
+def action_frame(remaining, duration, released):
+    progress = max(0, min(1, 1 - remaining / duration)) if duration else 1
+    if not released:
+        return min(2, int(3 * progress))
+    if progress < .38:
+        return 3
+    if progress < .72:
+        return 4
+    return 5

@@ -9,6 +9,7 @@ import random
 import pygame
 import ctypes
 
+from client.animator import ASSETS
 from client.settings import settings, KEY_LABELS, BRIGHT_MIN, BRIGHT_MAX
 from core import db
 
@@ -729,7 +730,9 @@ def create_scene(screen, clock, username):
     # 立绘预缩放：等比缩进卡片图区（96x112内）
     art = {}
     for cid, _ in CLASSES:
-        img = pygame.image.load(f'assets/cls_{cid}.png').convert_alpha()
+        path = os.path.join(ASSETS, '英雄和怪物', f'cls_{cid}.png')
+        img = pygame.image.load(path).convert_alpha()
+        img = img.subsurface(img.get_bounding_rect(min_alpha=128))
         w, h = img.get_size()
         k = min(96 / w, 112 / h)
         art[cid] = pygame.transform.smoothscale(

@@ -5,13 +5,17 @@
 """
 import pygame
 from core.world import World
-from core.growth import skill_at_key
+from core.growth import skills_for_class
 from client.renderer import Renderer, VIEW_W, VIEW_H
 from client.scenes import (login_scene, create_scene, menu_scene,
                            settings_scene, set_ime)
 from client.panels import BagPanel, SkillPanel, draw_skill_bar
 from client.input import DirectionInput
 from client.settings import settings
+
+
+STEP = 1 / 60
+MAX_STEPS = 5
 
 
 def main():
@@ -46,7 +50,9 @@ def main():
 
         # ③ 进入游戏（单人：Esc打开设置即暂停）
         set_ime(False)   # 游戏画面禁用输入法：移动/技能键不再被中文输入法截获
-        pygame.display.set_caption(f'Python RPG - 单人模式 ({charname})')
+        game_caption = f'Python RPG - 单人模式 ({charname})'
+        pygame.display.set_caption(game_caption)
+        skill_order = skills_for_class(cls)
         world = World()
         my_pid = world.add_player(charname, cls)
         renderer = Renderer(screen, world.gmap)
@@ -56,13 +62,21 @@ def main():
         move_keys = DirectionInput({k: keys[k] for k in ('up', 'down', 'left', 'right')})
         running = True
         back_to_menu = False
+        accumulator = 0.0
+        pending_skill = None
+        pending_attack = False
         while running:
-            dt = clock.tick(60) / 1000.0
+            frame_time = min(clock.tick(60) / 1000.0, STEP * MAX_STEPS)
+            paused = False
 
             # 1. 事件处理（面板打开时按键优先给面板）
             for e in pygame.event.get():
                 if e.type == pygame.QUIT:
                     running = False
+                elif e.type == pygame.WINDOWFOCUSLOST:
+                    move_keys.clear()
+                    pending_skill = None
+                    pending_attack = False
                 elif e.type == pygame.KEYUP:               # 松开：从按键栈移除
                     move_keys.key_up(e.key)
                 elif e.type == pygame.KEYDOWN:
@@ -79,9 +93,15 @@ def main():
                             elif r == 'exit':              # 退出→主菜单重新选职业
                                 running = False
                                 back_to_menu = True
-                            # 改键后重建方向输入，移动键位即时生效
+                            pygame.display.set_caption(game_caption)
+                            paused = True
+                            pending_skill = None
+                            pending_attack = False
+                            keys = settings.keys
+                            # 改键后重建方向输入
                             move_keys = DirectionInput(
                                 {k: keys[k] for k in ('up', 'down', 'left', 'right')})
+                            break
                     elif e.key == keys['bag']:
                         skill_panel.open = False
                         bag.toggle()
@@ -93,24 +113,33 @@ def main():
                     elif skill_panel.open:
                         skill_panel.handle_key(e, world, my_pid)
                     elif e.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
-                        # 数字键放技能（面板关闭时）
-                        sid = skill_at_key(world.players[my_pid], e.key - pygame.K_0)
-                        if sid:
-                            world.cast_skill(my_pid, sid)
+                        pending_skill = skill_order[e.key - pygame.K_1]
+                    elif e.key in (keys['attack'], pygame.K_SPACE):
+                        pending_attack = True
 
-            # 2. 移动输入：从按键栈取方向（后按优先），面板打开时不移动
-            dx, dy = move_keys.direction()
-            if bag.open or skill_panel.open:
-                dx = dy = 0
-            else:
-                k = pygame.key.get_pressed()
-                if k[keys['attack']] or k[pygame.K_SPACE]:
+            if not running:
+                break
+            panel_open = bag.open or skill_panel.open
+            if panel_open:
+                pending_skill = None
+                pending_attack = False
+            dx, dy = (0, 0) if panel_open else move_keys.direction()
+            held = pygame.key.get_pressed()
+            held_attack = not panel_open and (held[keys['attack']] or held[pygame.K_SPACE])
+            sim_dt = 0.0
+            accumulator = 0.0 if paused else accumulator + frame_time
+            while accumulator >= STEP:
+                world.try_move(my_pid, dx, dy, STEP)
+                if pending_skill is not None:
+                    world.cast_skill(my_pid, pending_skill)
+                    pending_skill = None
+                elif pending_attack or held_attack:
                     world.player_attack(my_pid)
-
-            # 3. 逻辑结算 + 渲染
-            world.try_move(my_pid, dx, dy, dt)
-            world.update(dt)
-            renderer.draw(world, my_pid, dt, flip=False)
+                pending_attack = False
+                world.update(STEP)
+                accumulator -= STEP
+                sim_dt += STEP
+            renderer.draw(world, my_pid, sim_dt, flip=False)
             if bag.open:
                 bag.draw(screen, world, my_pid, renderer.font)
             if skill_panel.open:

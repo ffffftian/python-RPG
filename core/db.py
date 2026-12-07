@@ -21,6 +21,8 @@ CLASS_SEED = [
 
 # 怪物种子：id, 名称, 血, 攻, 防, 移速, 视野, 攻击距离, 前摇, 远程(0/1), 弹速,
 #            攻速, 经验, 配色, 品阶(normal/elite), 掉落表(JSON文本)
+GOBLIN_SEED = ('goblin', '哥布林', 48, 12, 3, 110, 180, 33, 0.38, 0, 200, 0.95, 18,
+               'goblin', 'normal', json.dumps([['hp_potion', 0.25]]))
 MONSTER_SEED = [
     ('slime', '史莱姆', 35, 8, 1, 65, 200, 32, 0.4, 0, 200, 0.7, 15, 'slime', 'normal',
      json.dumps([["hp_potion", 0.40], ["wood_sword", 0.10]])),
@@ -30,6 +32,7 @@ MONSTER_SEED = [
      '[]'),
     ('orc', '兽人', 120, 22, 8, 70, 220, 36, 0.6, 0, 200, 0.65, 35, 'orc', 'normal',
      json.dumps([["hp_potion", 0.50], ["iron_sword", 0.10], ["iron_armor", 0.08]])),
+    GOBLIN_SEED,
     # 精英怪（暂不上地图、无技能，经验/掉落留空待定）
     ('elite_slime', '精英史莱姆', 180, 15, 8, 75, 220, 36, 0.5, 0, 200, 0.8, None, 'slime', 'elite',
      '[]'),
@@ -66,6 +69,8 @@ def init_db():
             cur.executemany("INSERT INTO classes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", CLASS_SEED)
         if cur.execute("SELECT COUNT(*) FROM monsters").fetchone()[0] == 0:
             cur.executemany("INSERT INTO monsters VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", MONSTER_SEED)
+        elif cur.execute("SELECT 1 FROM monsters WHERE id = ?", (GOBLIN_SEED[0],)).fetchone() is None:
+            cur.execute("INSERT OR IGNORE INTO monsters VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", GOBLIN_SEED)
         if cur.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0:
             _insert_account(con, 'test', '123456')   # 内置测试账号
         con.commit()
