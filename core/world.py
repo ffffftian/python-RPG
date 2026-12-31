@@ -15,6 +15,8 @@ from core import db
 from core.growth import SKILLS, ITEMS
 
 SPAWN_X, SPAWN_Y = 200, 200      # 玩家出生点（像素，中心）
+STEP = 1 / 60
+MAX_STEPS = 5
 STARTER_SKILLS = {'knight': 'slash', 'mage': 'fireball', 'archer': 'power_shot', 'priest': 'heal'}
 RESPAWN_DELAY = 8.0              # 怪物死后重生间隔（秒）
 
@@ -49,10 +51,25 @@ class World:
 
     # ---------- 玩家 ----------
 
-    def add_player(self, name, cls='knight'):
+    def available_spawn(self):
+        # 从出生点往外找，既避开墙，也避开已走到出生区的玩家。
+        for radius in range(4):
+            for dx in range(-radius, radius + 1):
+                for dy in range(-radius, radius + 1):
+                    if max(abs(dx), abs(dy)) != radius:
+                        continue
+                    x = SPAWN_X + dx * self.gmap.tile
+                    y = SPAWN_Y + dy * self.gmap.tile
+                    if self._free(x, y, Player.SIZE) and all(
+                            max(abs(p.x - x), abs(p.y - y)) >= (p.size + Player.SIZE) / 2
+                            for p in self.players.values()):
+                        return x, y
+        return None
+
+    def add_player(self, name, cls='knight', *, spawn=(SPAWN_X, SPAWN_Y)):
         pid = self.next_id
         self.next_id += 1
-        p = Player(pid, name, SPAWN_X, SPAWN_Y, cls)
+        p = Player(pid, name, *spawn, cls)
         growth.recalc_stats(p)          # 初始化属性（等级基础值，满血）
         starter = STARTER_SKILLS.get(cls)
         if starter:

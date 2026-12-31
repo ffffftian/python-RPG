@@ -24,6 +24,7 @@ class Settings:
     def __init__(self):
         self.keys = dict(DEFAULT_KEYS)
         self.brightness = 1.0
+        self.endpoint = None
         self._ov = None          # 亮度叠加层缓存 (alpha, surface)
         self.load()
 
@@ -31,6 +32,9 @@ class Settings:
         try:
             with open(PATH, encoding='utf-8') as f:
                 d = json.load(f)
+            endpoint = d.get('endpoint')
+            if isinstance(endpoint, str):
+                self.endpoint = endpoint
             for k, v in d.get('keys', {}).items():
                 if k in self.keys:
                     self.keys[k] = int(v)
@@ -43,7 +47,8 @@ class Settings:
         try:
             os.makedirs('data', exist_ok=True)
             with open(PATH, 'w', encoding='utf-8') as f:
-                json.dump({'keys': self.keys, 'brightness': self.brightness}, f)
+                json.dump({'keys': self.keys, 'brightness': self.brightness,
+                           'endpoint': self.endpoint}, f)
         except OSError:
             pass
 
@@ -64,7 +69,7 @@ class Settings:
             return
         dark = b < 1
         alpha = int((1 - b) * 200) if dark else int((b - 1) * 110)
-        key = (dark, alpha)
+        key = (dark, alpha, screen.get_size())
         if self._ov is None or self._ov[0] != key:
             ov = pygame.Surface(screen.get_size())
             ov.fill((0, 0, 0) if dark else (255, 255, 240))

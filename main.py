@@ -1,21 +1,18 @@
 # -*- coding: utf-8 -*-
-"""单人模式入口：python main.py
+"""游戏入口：python main.py
 流程：登录/注册（SQLite 账号库）→ 主菜单 → 选择职业 → 游戏（移动/战斗/技能/背包）
 支持逐级回退：选职业Esc→主菜单，主菜单Esc→登录；游戏内Esc打开暂停设置
 """
 import pygame
-from core.world import World
+from core.world import MAX_STEPS, STEP, World
 from core.growth import skills_for_class
 from client.renderer import Renderer, VIEW_W, VIEW_H
 from client.scenes import (login_scene, create_scene, menu_scene,
                            settings_scene, set_ime)
 from client.panels import BagPanel, SkillPanel, draw_skill_bar
 from client.input import DirectionInput
+from client.local_coop import run_local_coop
 from client.settings import settings
-
-
-STEP = 1 / 60
-MAX_STEPS = 5
 
 
 def main():
@@ -37,6 +34,17 @@ def main():
                 break
         if act == 'back':                    # 回退到登录界面
             username = login_scene(screen, clock)
+            continue
+        if act == 'online':
+            from client.online import run_online
+            result = run_online(clock, username)
+            screen = pygame.display.set_mode((VIEW_W, VIEW_H))
+            if result == 'quit':
+                break
+            continue
+        if act == 'local_coop':
+            if run_local_coop(screen, clock, username) == 'quit':
+                break
             continue
         if act != 'start':                   # 点X/退出游戏
             break

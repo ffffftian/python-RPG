@@ -516,7 +516,7 @@ def login_scene(screen, clock):
 
 # ---------- 场景2：主菜单 ----------
 def menu_scene(screen, clock, username):
-    """像素风主菜单：返回 'start' 进入选职业，'settings' 进设置
+    """像素风主菜单：返回 'start'、'local_coop' 或 'settings'。
     Esc 回退到登录界面返回 'back'；点X/退出游戏返回 None"""
     pygame.display.set_caption('Python RPG - 主菜单')
     bg = menu_bg_surface()
@@ -526,9 +526,13 @@ def menu_scene(screen, clock, username):
     hello = get_font(20).render(f'欢迎你，{username}', True, (255, 224, 130))
     hint = get_font(16).render(
         'Esc 返回登录 · 游戏内：移动/攻击/背包/技能可在「设置」中改键', True, (190, 200, 222))
-    btn_start = Button((280, 268, 240, 54), '开始游戏', 24, style='gold', icon='play')
-    btn_set = Button((280, 336, 240, 54), '设  置', 24, icon='gear')
-    btn_quit = Button((280, 404, 240, 54), '退出游戏', 24, icon='exit')
+    buttons = (
+        ('start', Button((280, 250, 240, 52), '单人游戏', 24, style='gold', icon='play')),
+        ('local_coop', Button((280, 316, 240, 52), '本地双人', 24, icon='play')),
+        ('online', Button((280, 378, 240, 48), '网络联机', 24, icon='play')),
+        ('settings', Button((280, 434, 240, 46), '设  置', 24, icon='gear')),
+        (None, Button((280, 488, 240, 46), '退出游戏', 24, icon='exit')),
+    )
     while True:
         dt = clock.tick(60) / 1000.0
         mouse = pygame.mouse.get_pos()
@@ -538,19 +542,15 @@ def menu_scene(screen, clock, username):
             if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
                 return 'back'
             if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
-                if btn_start.hit(e.pos):
-                    return 'start'
-                if btn_set.hit(e.pos):
-                    return 'settings'
-                if btn_quit.hit(e.pos):
-                    return None
+                for action, button in buttons:
+                    if button.hit(e.pos):
+                        return action
         screen.blit(bg, (0, 0))
         parts.draw(screen, pygame.time.get_ticks() / 1000.0, dt)
         screen.blit(title, (VIEW_W // 2 - title.get_width() // 2, 92))
         screen.blit(hello, (VIEW_W // 2 - hello.get_width() // 2, 196))
-        btn_start.draw(screen, mouse)
-        btn_set.draw(screen, mouse)
-        btn_quit.draw(screen, mouse)
+        for _, button in buttons:
+            button.draw(screen, mouse)
         screen.blit(hint, (VIEW_W // 2 - hint.get_width() // 2, 552))
         settings.apply_brightness(screen)      # 亮度全场景生效
         _fade_overlay(screen, t0)
@@ -722,10 +722,12 @@ def _draw_seg_bar(screen, x, y, filled, color):
 
 
 # ---------- 场景3：选择职业 ----------
-def create_scene(screen, clock, username):
+def create_scene(screen, clock, username, *, player_number=None):
     """像素风选择职业：4张立绘卡片 + 属性分段条
     返回 (角色名, 职业id)；Esc 回退主菜单返回 None；点X返回 'quit'"""
-    pygame.display.set_caption('Python RPG - 选择职业')
+    title = '选择职业' if player_number is None else f'玩家 {player_number} 选择职业'
+    default_name = '玩家' if player_number is None else f'玩家 {player_number}'
+    pygame.display.set_caption(f'Python RPG - {title}')
     cls_db = db.load_classes()                     # 职业属性来自 SQLite
     # 立绘预缩放：等比缩进卡片图区（96x112内）
     art = {}
@@ -740,6 +742,8 @@ def create_scene(screen, clock, username):
 
     f20, f16 = get_font(20), get_font(16)
     f22, f18 = get_font(22, bold=True), get_font(18)
+    title_surface = f22.render(title if player_number is not None else '选 择 职 业',
+                              True, (255, 214, 110))
     # 满格基准：各属性在四个职业中的最大值（分段条做横向对比）
     max_v = {s: max(c[s] for c in cls_db.values())
              for s in ('base_hp', 'base_atk', 'base_df')}
@@ -768,7 +772,7 @@ def create_scene(screen, clock, username):
                 if name.rect.collidepoint(e.pos):
                     switch_to(name)
                 if btn.hit(e.pos):
-                    return name.text.strip() or '玩家', CLASSES[cls_idx][0]
+                    return name.text.strip() or default_name, CLASSES[cls_idx][0]
             if e.type == pygame.KEYDOWN:
                 if e.key == pygame.K_ESCAPE:       # 回退主菜单
                     return None
@@ -777,7 +781,7 @@ def create_scene(screen, clock, username):
                 elif e.key in (pygame.K_RIGHT, pygame.K_d):
                     cls_idx = (cls_idx + 1) % len(CLASSES)
                 elif e.key == pygame.K_RETURN:
-                    return name.text.strip() or '玩家', CLASSES[cls_idx][0]
+                    return name.text.strip() or default_name, CLASSES[cls_idx][0]
                 else:
                     name.handle_key(e)
 
@@ -788,11 +792,9 @@ def create_scene(screen, clock, username):
         tb = pygame.Rect(250, 22, 300, 46)
         pygame.draw.rect(screen, (36, 44, 72), tb, border_radius=8)
         pygame.draw.rect(screen, (15, 19, 34), tb, 2, border_radius=8)
-        ts = f22.render('选 择 职 业', True, (255, 214, 110))
-        screen.blit(ts, (tb.centerx - ts.get_width() // 2,
-                         tb.centery - ts.get_height() // 2))
+        screen.blit(title_surface, title_surface.get_rect(center=tb.center))
         for side in (-1, 1):
-            d = tb.centerx + side * (ts.get_width() // 2 + 26)
+            d = tb.centerx + side * (title_surface.get_width() // 2 + 26)
             pygame.draw.polygon(screen, (255, 214, 110),
                                 [(d, tb.centery - 6), (d + 5, tb.centery),
                                  (d, tb.centery + 6), (d - 5, tb.centery)])

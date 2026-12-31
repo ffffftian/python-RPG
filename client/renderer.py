@@ -17,6 +17,7 @@ COL_GROUND_B = (52, 58, 70)
 COL_WALL = (110, 110, 125)         # 墙
 COL_ME = (80, 200, 120)            # 自己
 COL_OTHER = (220, 120, 80)         # 别人
+COOP_COLORS = ((255, 221, 132), (185, 210, 255))
 # Visible idle height, shadow width and movement distance per frame, in pixels.
 MONSTER_ART = {
     'slime': (16, 18, 8),
@@ -188,9 +189,13 @@ class Renderer:
                     decor.append((r_, c_, (h // 8) % len(self.props)))
         return decor
 
-    def draw(self, world, my_pid, dt=0.0, flip=True):
+    def draw(self, world, my_pid, dt=0.0, flip=True, *, local_pids=()):
         me = world.players.get(my_pid)
-        if me:
+        local_players = tuple(world.players[pid] for pid in local_pids)
+        if local_players:
+            self.cam.follow(sum(p.x for p in local_players) / len(local_players),
+                            sum(p.y for p in local_players) / len(local_players))
+        elif me:
             self.cam.follow(me.x, me.y)
         self.t += dt           # 全局动画时钟推进
 
@@ -204,17 +209,43 @@ class Renderer:
                 self._draw_monster(m, dt)
         for p in world.players.values():
             if self._visible(p.x, p.y):
-                self._draw_player(p, p.pid == my_pid, dt)
+                self._draw_player(p, p.pid == my_pid, dt, show_status=not local_players)
         self._draw_darkness(world)
         for pr in world.projectiles:
             self._draw_projectile(pr)
         self._draw_effects(dt)
         # 飘字最上层
         self.floats = [f for f in self.floats if f.update_draw(self.screen, self.big_font, self.cam, dt)]
-        if me:
+        if local_players:
+            self._draw_coop_markers(local_players)
+        elif me:
             self._draw_hud(me)
         if flip:
             pygame.display.flip()
+
+    def _draw_coop_markers(self, players):
+        center = pygame.Vector2(VIEW_W / 2, VIEW_H / 2)
+        for index, player in enumerate(players):
+            color = COOP_COLORS[index]
+            sx, sy = self.cam.apply(player.x, player.y)
+            label = self._label(f'P{index + 1}', color)
+            if 0 <= sx < VIEW_W and 0 <= sy < VIEW_H:
+                x = max(22, min(VIEW_W - 22, sx))
+                y = sy - 38 if sy >= 72 else sy + 28
+                badge = label.get_rect(center=(x, y))
+            else:
+                ray = pygame.Vector2(sx, sy) - center
+                # 用屏幕中心到角色的射线求内缩边界交点。
+                scale = max(abs(ray.x) / (center.x - 35), abs(ray.y) / (center.y - 60))
+                edge = center + ray / scale
+                forward = ray.normalize()
+                side = pygame.Vector2(-forward.y, forward.x)
+                base = edge + forward * 16
+                pygame.draw.polygon(self.screen, color,
+                                    (base + forward * 9, base + side * 6, base - side * 6))
+                badge = label.get_rect(center=edge)
+            pygame.draw.rect(self.screen, (30, 37, 55), badge.inflate(8, 4), border_radius=4)
+            self.screen.blit(label, badge)
 
     # ---------- 事件 -> 特效 ----------
 
@@ -445,7 +476,7 @@ class Renderer:
                        (60, 30, 30), (90, 210, 110) if hero else (220, 80, 80))
         self.screen.blit(label, label.get_rect(midbottom=(round(sx), top - 3)))
 
-    def _draw_player(self, p, is_me, dt=0.0):
+    def _draw_player(self, p, is_me, dt=0.0, *, show_status=True):
         sx, sy = self.cam.apply(p.x, p.y)
         sheet = self._hero_sheet(p, is_me)
         action = p.action
@@ -475,7 +506,8 @@ class Renderer:
         else:
             color = COL_ME if is_me else COL_OTHER
             pygame.draw.rect(self.screen, color, (sx - p.size / 2, sy - p.size / 2, p.size, p.size))
-        self._entity_status(p, sx, sy, art[0] if art else 32, p.size, True)
+        if show_status:
+            self._entity_status(p, sx, sy, art[0] if art else 32, p.size, True)
 
     def _draw_monster(self, monster, dt=0.0):
         sx, sy = self.cam.apply(monster.x, monster.y)

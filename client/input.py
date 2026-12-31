@@ -6,14 +6,17 @@
 
 
 class DirectionInput:
-    def __init__(self, keys=None):
+    def __init__(self, keys=None, *, arrow_aliases=True):
         import pygame
-        keys = keys or {}    # 自定义键位（来自设置），缺省用WASD；方向键始终可用
-        # 水平键 -> 方向值；垂直键 -> 方向值
-        self.h_map = {keys.get('left', pygame.K_a): -1, pygame.K_LEFT: -1,
-                      keys.get('right', pygame.K_d): 1, pygame.K_RIGHT: 1}
-        self.v_map = {keys.get('up', pygame.K_w): -1, pygame.K_UP: -1,
-                      keys.get('down', pygame.K_s): 1, pygame.K_DOWN: 1}
+        keys = keys or {}
+        self.h_map = {keys.get('left', pygame.K_a): -1}
+        self.v_map = {keys.get('up', pygame.K_w): -1}
+        if arrow_aliases:
+            self.h_map[pygame.K_LEFT] = self.v_map[pygame.K_UP] = -1
+        self.h_map[keys.get('right', pygame.K_d)] = 1
+        self.v_map[keys.get('down', pygame.K_s)] = 1
+        if arrow_aliases:
+            self.h_map[pygame.K_RIGHT] = self.v_map[pygame.K_DOWN] = 1
         self.h_stack = []    # 水平键按下顺序（新的在尾部）
         self.v_stack = []
 
